@@ -1,7 +1,6 @@
 """Adds config flow for Gecko."""
 
 import logging
-import socket
 import uuid
 from typing import Any
 
@@ -16,6 +15,8 @@ from .const import (  # pylint: disable=unused-import
     CONF_SPA_IDENTIFIER,
     CONF_SPA_NAME,
     DOMAIN,
+    MAX_TARGET_TEMP_KEY,
+    MIN_TARGET_TEMP_KEY,
     SHOW_PING_KEY,
     STARTUP_MESSAGE,
 )
@@ -69,13 +70,6 @@ class GeckoFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def _async_step_with_address(self, user_addr: str) -> ConfigFlowResult:
-        # Check that this is an IP address, or at least can be interpreted as one
-        try:
-            socket.inet_aton(user_addr)
-        except OSError:
-            self._errors["base"] = "not_ip"
-            return self.async_show_user_form()
-
         # And that there is a spa there to connect to ...
         await self._spaman.async_set_spa_info(user_addr, None, None)
         await self._spaman.wait_for_descriptors()
@@ -154,6 +148,34 @@ class GeckoFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             title=user_input[CONF_SPA_NAME], data=config_data
         )
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Let the user change the address of a spa that is already set up."""
+        entry = self._get_reconfigure_entry()
+
+        if user_input is not None:
+            # The address isn't probed here. A wrong one shows on the status
+            # sensor after the reload, and can be corrected the same way.
+            return self.async_update_reload_and_abort(
+                entry,
+                data_updates={CONF_SPA_ADDRESS: user_input.get(CONF_SPA_ADDRESS)},
+            )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_SPA_ADDRESS,
+                        description={
+                            "suggested_value": entry.data.get(CONF_SPA_ADDRESS)
+                        },
+                    ): str,
+                }
+            ),
+        )
+
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> config_entries.OptionsFlow:
@@ -181,9 +203,16 @@ class GeckoOptionsFlowHandler(config_entries.OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle a flow initialized by the user."""
+        errors = {}
         if user_input is not None:
-            self.options.update(user_input)
-            return await self._update_options()
+            # Replaced rather than updated, so that a limit the user has
+            # cleared from the form is removed.
+            self.options = user_input
+            if user_input.get(MIN_TARGET_TEMP_KEY, float("-inf")) < user_input.get(
+                MAX_TARGET_TEMP_KEY, float("inf")
+            ):
+                return await self._update_options()
+            errors["base"] = "min_above_max"
 
         return self.async_show_form(
             step_id="user",
@@ -191,9 +220,16 @@ class GeckoOptionsFlowHandler(config_entries.OptionsFlow):
                 {
                     vol.Required(
                         SHOW_PING_KEY, default=self.options.get(SHOW_PING_KEY, False)
-                    ): bool
+                    ): bool,
+                    **{
+                        vol.Optional(
+                            key, description={"suggested_value": self.options.get(key)}
+                        ): vol.Coerce(float)
+                        for key in (MIN_TARGET_TEMP_KEY, MAX_TARGET_TEMP_KEY)
+                    },
                 }
             ),
+            errors=errors,
         )
 
     async def _update_options(self) -> ConfigFlowResult:
