@@ -44,6 +44,10 @@ provide the ability to control your spa. This functionality is local only.
 
 # Version History
 
+## v0.1.35b2 (fork release)
+ - Count the reminder sensors from local midnight, so they show the right day west of
+   UTC as well
+
 ## v0.1.35b1 (fork release)
  - Based on v0.1.34
  - Use the local date instead of the UTC date for reminders, so due dates no longer

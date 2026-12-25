@@ -12,5 +12,5 @@
   "requirements": [
     "geckolib==1.0.17"
   ],
-  "version": "0.1.35b1"
+  "version": "0.1.35b2"
 }
